@@ -599,7 +599,7 @@ def get_provider_ledger(
 
 @router.get("/admin/eval-report")
 def get_eval_report() -> dict[str, Any]:
-    report_path = Path("evals/reports/latest_report.json")
+    report_path = Path(__file__).resolve().parents[2] / "evals" / "reports" / "latest_report.json"
     if not report_path.exists():
         return {"available": False, "message": "Run python -m evals.run_evals to generate benchmark report."}
     return {"available": True, **json.loads(report_path.read_text(encoding="utf-8"))}

@@ -15,7 +15,7 @@ COPY scripts ./scripts
 COPY evals ./evals
 COPY alembic.ini ./
 
-RUN pip install --no-cache-dir -e .
+RUN pip install --no-cache-dir -e ".[postgres,openai]"
 
 EXPOSE 8000
 

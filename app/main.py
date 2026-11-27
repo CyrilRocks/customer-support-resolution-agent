@@ -1,5 +1,6 @@
 """FastAPI application entrypoint with auto-init, CORS, and static React UI serving."""
 
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from app.db.session import SessionLocal, init_db
 from scripts.seed_data import seed_all
 
 _DB_BOOTSTRAPPED = False
+_BOOTSTRAP_LOCK = threading.Lock()
 
 
 def ensure_bootstrapped() -> None:
@@ -22,13 +24,16 @@ def ensure_bootstrapped() -> None:
     global _DB_BOOTSTRAPPED
     if _DB_BOOTSTRAPPED:
         return
-    settings = get_settings()
-    settings.ensure_data_dirs()
-    init_db()
-    with SessionLocal() as db:
-        if db.query(Customer).first() is None:
-            seed_all(db)
-    _DB_BOOTSTRAPPED = True
+    with _BOOTSTRAP_LOCK:
+        if _DB_BOOTSTRAPPED:
+            return
+        settings = get_settings()
+        settings.ensure_data_dirs()
+        init_db()
+        with SessionLocal() as db:
+            if db.query(Customer).first() is None:
+                seed_all(db)
+        _DB_BOOTSTRAPPED = True
 
 
 @asynccontextmanager

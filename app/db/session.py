@@ -23,7 +23,10 @@ def build_engine(database_url: str | None = None) -> Engine:
         def _set_sqlite_pragma(dbapi_connection: Any, _connection_record: Any) -> None:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON;")
-            cursor.execute("PRAGMA journal_mode=WAL;")
+            try:
+                cursor.execute("PRAGMA journal_mode=WAL;")
+            except Exception:
+                pass
             cursor.execute("PRAGMA busy_timeout=5000;")
             cursor.close()
 

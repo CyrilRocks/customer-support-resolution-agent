@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, cast
 
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
@@ -34,18 +35,21 @@ from app.services.execution import (
 from app.tools.support_tools import ToolContext
 from app.workflows.state import SupportWorkflowState
 
-_CHECKPOINTER: SqliteSaver | None = None
+_CHECKPOINTER: SqliteSaver | MemorySaver | None = None
 _CHECKPOINT_CONN: sqlite3.Connection | None = None
 
 
-def get_checkpointer() -> SqliteSaver:
-    """Return a durable SqliteSaver checkpointer persisted on disk."""
+def get_checkpointer() -> SqliteSaver | MemorySaver:
+    """Return a durable SqliteSaver checkpointer persisted on disk, falling back to MemorySaver."""
     global _CHECKPOINTER, _CHECKPOINT_CONN
     settings = get_settings()
     settings.ensure_data_dirs()
     if _CHECKPOINTER is None:
-        _CHECKPOINT_CONN = sqlite3.connect(settings.checkpoint_db_path, check_same_thread=False)
-        _CHECKPOINTER = SqliteSaver(_CHECKPOINT_CONN)
+        try:
+            _CHECKPOINT_CONN = sqlite3.connect(settings.checkpoint_db_path, check_same_thread=False)
+            _CHECKPOINTER = SqliteSaver(_CHECKPOINT_CONN)
+        except Exception:
+            _CHECKPOINTER = MemorySaver()
     return _CHECKPOINTER
 
 
