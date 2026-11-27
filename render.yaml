@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: resolveguard-support-agent
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: WORKFLOW_MODE
+        value: multi_agent
+      - key: LLM_PROVIDER
+        value: deterministic
+      - key: JWT_SECRET_KEY
+        generateValue: true
