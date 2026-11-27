@@ -22,3 +22,5 @@ build/
 evals/reports/*.json
 !evals/reports/latest_report.json
 !evals/reports/latest_report.md
+
+.vercel
