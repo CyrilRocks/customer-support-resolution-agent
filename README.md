@@ -1,5 +1,8 @@
 # ResolveGuard — Customer Support Resolution Agent
 
+[![GitHub Repository](https://img.shields.io/badge/GitHub-CyrilRocks%2Fcustomer--support--resolution--agent-181717?logo=github)](https://github.com/CyrilRocks/customer-support-resolution-agent)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/CyrilRocks/customer-support-resolution-agent)
+
 > **An enterprise-grade Agentic AI Customer Support Resolution System** built with **Python, LangGraph, FastAPI, PostgreSQL/pgvector, and React** that takes a customer complaint from *"What happened?"* to *"Here's the verified outcome"* using live order/return/payment records, versioned policy RAG, deterministic business rules, human-in-the-loop approvals, and idempotent financial execution.
 
 ---
