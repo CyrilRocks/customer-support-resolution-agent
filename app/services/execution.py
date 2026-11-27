@@ -229,79 +229,97 @@ def execute_approved_refund_safely(
             return reconcile_refund_operation(db, existing_op.id, chaos=chaos_cfg)
 
     # Step 2: Atomic short DB transaction with row lock to reserve refundable balance
+    existing_inside_lock: RefundOperation | None = None
+    order: Order | None = None
     with _RESERVATION_LOCK:
-        order_stmt = select(Order).where(Order.id == proposal.order_id)
-        if db.bind and db.bind.dialect.name == "postgresql":
-            order_stmt = order_stmt.with_for_update()
-        order = db.execute(order_stmt).scalar_one_or_none()
-        if order is None or order.customer_id != authenticated_customer_id:
-            return {"success": False, "error_code": "OWNERSHIP_DENIED", "status": "failed"}
-
-        order_item = (
-            db.get(OrderItem, proposal.payload.get("order_item_id"))
-            if proposal.payload.get("order_item_id")
-            else None
-        )
-        return_rec = db.execute(
-            select(ReturnRecord)
-            .where(ReturnRecord.order_id == order.id)
-            .order_by(ReturnRecord.created_at.desc())
-            .limit(1)
+        existing_inside_lock = db.execute(
+            select(RefundOperation).where(RefundOperation.idempotency_key == idempotency_key)
         ).scalar_one_or_none()
+        if existing_inside_lock is None:
+            order_stmt = select(Order).where(Order.id == proposal.order_id)
+            if db.bind and db.bind.dialect.name == "postgresql":
+                order_stmt = order_stmt.with_for_update()
+            order = db.execute(order_stmt).scalar_one_or_none()
+            if order is None or order.customer_id != authenticated_customer_id:
+                return {"success": False, "error_code": "OWNERSHIP_DENIED", "status": "failed"}
 
-        is_damaged = "damaged_item" in "|".join(proposal.policy_refs)
-        recheck = evaluate_refund_eligibility(
-            db,
-            order=order,
-            authenticated_customer_id=authenticated_customer_id,
-            requested_amount_minor=proposal.amount_minor,
-            order_item=order_item,
-            return_record=return_rec,
-            is_damaged_claim=is_damaged,
-        )
-        if not recheck.eligible:
-            return {
-                "success": False,
-                "error_code": "REVALIDATION_FAILED",
-                "violations": recheck.violations,
-                "status": "failed",
-            }
-
-        committed_ops = db.execute(
-            select(RefundOperation).where(
-                RefundOperation.order_id == order.id,
-                RefundOperation.status.in_(COMMITTED_REFUND_STATUSES),
+            order_item = (
+                db.get(OrderItem, proposal.payload.get("order_item_id"))
+                if proposal.payload.get("order_item_id")
+                else None
             )
-        ).scalars().all()
-        already_committed = sum(op.amount_minor for op in committed_ops)
-        if already_committed + proposal.amount_minor > order.paid_amount_minor:
-            return {
-                "success": False,
-                "error_code": "INSUFFICIENT_REFUNDABLE_BALANCE",
-                "status": "failed",
-            }
+            return_rec = db.execute(
+                select(ReturnRecord)
+                .where(ReturnRecord.order_id == order.id)
+                .order_by(ReturnRecord.created_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
 
-        op = RefundOperation(
-            id=f"rfnd_{uuid.uuid4().hex[:12]}",
-            order_id=order.id,
-            proposal_id=proposal.id,
-            amount_minor=proposal.amount_minor,
-            currency=proposal.currency,
-            idempotency_key=idempotency_key,
-            payload_hash=proposal.payload_hash,
-            status="reserved",
-            attempt_count=0,
-        )
-        db.add(op)
-        try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            concurrent_op = db.execute(
-                select(RefundOperation).where(RefundOperation.idempotency_key == idempotency_key)
-            ).scalar_one()
-            return reconcile_refund_operation(db, concurrent_op.id, chaos=chaos_cfg)
-        db.refresh(op)
+            is_damaged = "damaged_item" in "|".join(proposal.policy_refs)
+            recheck = evaluate_refund_eligibility(
+                db,
+                order=order,
+                authenticated_customer_id=authenticated_customer_id,
+                requested_amount_minor=proposal.amount_minor,
+                order_item=order_item,
+                return_record=return_rec,
+                is_damaged_claim=is_damaged,
+            )
+            if not recheck.eligible:
+                return {
+                    "success": False,
+                    "error_code": "REVALIDATION_FAILED",
+                    "violations": recheck.violations,
+                    "status": "failed",
+                }
+
+            committed_ops = db.execute(
+                select(RefundOperation).where(
+                    RefundOperation.order_id == order.id,
+                    RefundOperation.status.in_(COMMITTED_REFUND_STATUSES),
+                )
+            ).scalars().all()
+            already_committed = sum(r.amount_minor for r in committed_ops)
+            if already_committed + proposal.amount_minor > order.paid_amount_minor:
+                return {
+                    "success": False,
+                    "error_code": "INSUFFICIENT_REFUNDABLE_BALANCE",
+                    "status": "failed",
+                }
+
+            op = RefundOperation(
+                id=f"rfnd_{uuid.uuid4().hex[:12]}",
+                order_id=order.id,
+                proposal_id=proposal.id,
+                amount_minor=proposal.amount_minor,
+                currency=proposal.currency,
+                idempotency_key=idempotency_key,
+                payload_hash=proposal.payload_hash,
+                status="reserved",
+                attempt_count=0,
+            )
+            db.add(op)
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                concurrent_op = db.execute(
+                    select(RefundOperation).where(RefundOperation.idempotency_key == idempotency_key)
+                ).scalar_one()
+                return reconcile_refund_operation(db, concurrent_op.id, chaos=chaos_cfg)
+            db.refresh(op)
+
+    if existing_inside_lock is not None:
+        if existing_inside_lock.status == "succeeded":
+            return {
+                "success": True,
+                "status": "succeeded",
+                "replayed": True,
+                "operation_id": existing_inside_lock.id,
+                "provider_reference": existing_inside_lock.provider_reference,
+                "amount_minor": existing_inside_lock.amount_minor,
+            }
+        return reconcile_refund_operation(db, existing_inside_lock.id, chaos=chaos_cfg)
 
     record_audit_event(
         db,
@@ -323,6 +341,8 @@ def execute_approved_refund_safely(
             "message": "Worker crashed after reserving balance; run crash recovery to reconcile.",
         }
 
+    if order is None:
+        return {"success": False, "error_code": "ORDER_NOT_FOUND", "status": "failed"}
     return _dispatch_provider_refund_attempt(db, op, order, proposal, chaos_cfg)
 
 
